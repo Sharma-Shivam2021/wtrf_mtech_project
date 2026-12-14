@@ -1,0 +1,534 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme{Boadilla}
+\usecolortheme{default}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc}
+\usepackage{hyperref}
+
+\definecolor{Navy}{HTML}{14213D}
+\definecolor{Teal}{HTML}{168C88}
+\definecolor{Gold}{HTML}{D98A1A}
+\definecolor{Pale}{HTML}{EEF5F6}
+\definecolor{Ink}{HTML}{1E293B}
+\definecolor{Muted}{HTML}{64748B}
+
+\setbeamercolor{structure}{fg=Teal}
+\setbeamercolor{title}{fg=white}
+\setbeamercolor{frametitle}{fg=Navy,bg=white}
+\setbeamercolor{palette primary}{bg=Navy,fg=white}
+\setbeamercolor{palette secondary}{bg=Teal,fg=white}
+\setbeamercolor{palette tertiary}{bg=Navy,fg=white}
+\setbeamercolor{block title}{fg=white,bg=Navy}
+\setbeamercolor{block body}{fg=Ink,bg=Pale}
+\setbeamercolor{alerted text}{fg=Teal}
+\setbeamerfont{title}{series=\bfseries,size=\Large}
+\setbeamerfont{frametitle}{series=\bfseries,size=\large}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\color{Teal}\small$\blacktriangleright$}
+\setbeamertemplate{footline}{%
+  \leavevmode\hbox{%
+    \begin{beamercolorbox}[wd=.82\paperwidth,ht=2.5ex,dp=1ex,leftskip=1em]{palette primary}%
+      \scriptsize WTRF for Generalizable NILM \;\textbar\; Paper Analysis \& 266-D Raw Implementation%
+    \end{beamercolorbox}%
+    \begin{beamercolorbox}[wd=.18\paperwidth,ht=2.5ex,dp=1ex,center]{palette secondary}%
+      \scriptsize \insertframenumber/\inserttotalframenumber%
+    \end{beamercolorbox}%
+  }%
+}
+\setbeamersize{text margin left=8mm,text margin right=8mm}
+\hypersetup{colorlinks=true,urlcolor=Teal,linkcolor=Teal}
+
+\newcommand{\source}[1]{\vfill{\tiny\color{Muted}#1}}
+\newcommand{\kpi}[2]{%
+  \begin{minipage}{.23\linewidth}\centering
+    {\color{Teal}\bfseries\Large #1}\par\vspace{0.8mm}{\scriptsize\color{Ink} #2}
+  \end{minipage}%
+}
+
+\title[WTRF for Generalizable NILM]{A Generalizable Load Recognition Method in NILM\\Based on Transferable Random Forest}
+\subtitle{Paper Explanation \& Complete Raw-Waveform Implementation (PLAID 2014 \& WHITED v1.1)}
+\author[M.Tech Research Implementation]{Based on Yan et al., \emph{IEEE Trans. Instrumentation and Measurement}, Vol. 74, 2025}
+\institute{Notebook: \texttt{WTRF\_Research\_Implementation.ipynb}}
+\date{December 2026}
+
+\begin{document}
+
+%----------------------------------------------------------------------
+% Slide 1: Title
+%----------------------------------------------------------------------
+\begin{frame}[plain]
+  \begin{tikzpicture}[remember picture,overlay]
+    \fill[Navy] (current page.south west) rectangle (current page.north east);
+    \fill[Teal] (current page.south east) -- ++(-4.0,0) -- ++(4.0,2.6) -- cycle;
+    \draw[Gold,line width=1.4pt] ([xshift=-3.6cm,yshift=0cm]current page.south east) -- ([xshift=0cm,yshift=2.35cm]current page.south east);
+  \end{tikzpicture}
+  \vspace{1.0cm}
+  {\color{Gold}\small\bfseries RESEARCH PAPER ANALYSIS \& REPRODUCTION}\par\vspace{0.3cm}
+  {\color{white}\usebeamerfont{title}\inserttitle}\par\vspace{0.35cm}
+  {\color{white!82}\normalsize\insertsubtitle}\par\vspace{1.0cm}
+  {\color{white!90}\small\insertauthor}\par\vspace{0.2cm}
+  {\color{white!70}\small\insertinstitute}\par
+  \vfill
+  {\color{white!60}\scriptsize DOI: 10.1109/TIM.2025.3570355 \hfill \insertdate}\vspace{0.25cm}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 2: Presentation Roadmap
+%----------------------------------------------------------------------
+\begin{frame}{Presentation Roadmap}
+\begin{columns}[T,onlytextwidth]
+\column{.52\textwidth}
+\textbf{\color{Navy}Part I: Paper Methodology}
+\begin{enumerate}
+  \item NILM problem \& domain-shift motivation
+  \item Problem formulation \& 266-D feature space
+  \item ISER algorithm (expansion, reduction, leaf-loss risk)
+  \item WTRF selective adaptation \& weighted voting
+\end{enumerate}
+\vspace{3mm}
+\textbf{\color{Navy}Part II: Our From-Scratch Implementation}
+\begin{enumerate}\setcounter{enumi}{4}
+  \item Raw dataset inspection \& EDA (PLAID 2014, WHITED v1.1)
+  \item 266-D extraction \& traditional ML baselines
+  \item Modular \texttt{CARTNode} / WTRF implementation
+  \item Experimental results (Cases 1--3) \& conclusions
+\end{enumerate}
+\column{.43\textwidth}
+\begin{block}{Core Research Question}
+How can an edge NILM classifier adapt to unseen households or regions using only \textbf{1--3 labeled samples per appliance}, without heavy neural retraining or negative transfer?
+\end{block}
+\vspace{2mm}
+\begin{block}{Paper Headline Claims}
+\begin{itemize}
+  \item Macro F1 $> 90\%$ with $k_i^T \in \{1,3\}$ shots
+  \item Compact model size $< 300\text{ KB}$
+  \item Sub-second/few-second updates on edge devices
+\end{itemize}
+\end{block}
+\end{columns}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 3: Motivation & Problem Formulation
+%----------------------------------------------------------------------
+\begin{frame}{Problem: Domain Shift \& Edge Constraints in NILM}
+\small
+\begin{columns}[T,onlytextwidth]
+\column{.50\textwidth}
+\textbf{Event-Based NILM Workflow:}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item Detect switching events when $|\Delta P| > P_{\text{thresh}}$.
+  \item Segment steady-state $V, I$ cycles aligned to positive voltage zero-crossing.
+  \item Classify the appliance type $y \in \{1, \dots, C\}$.
+\end{itemize}
+\vspace{1.5mm}
+\textbf{Why Deployed Models Fail:}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item Source domain $\mathcal{D}^S = (\mathcal{X}^S, \mathcal{Y}^S, p^S)$ vs.\ Target domain $\mathcal{D}^T = (\mathcal{X}^T, \mathcal{Y}^T, p^T)$.
+  \item Same feature/label spaces ($\mathcal{X}^S = \mathcal{X}^T, \mathcal{Y}^S = \mathcal{Y}^T$), but \textbf{joint distributions shift}: $p^S(x,y) \neq p^T(x,y)$.
+  \item Causes: different appliance brands, wiring, or grid voltage/frequency ($120\text{V}/60\text{Hz}$ vs.\ $230\text{V}/50\text{Hz}$).
+\end{itemize}
+\column{.46\textwidth}
+\begin{block}{Limits of Existing Approaches}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item \textbf{Source-only ML/DL:} Sharp accuracy drop on unseen homes/datasets.
+  \item \textbf{Deep Fine-Tuning:} High compute/memory cost for edge updates; needs larger target sets.
+  \item \textbf{Unsupervised DA (DANN, MK-MMD, CORAL):} Risk severe \emph{negative transfer} under large domain gaps.
+\end{itemize}
+\end{block}
+\vspace{1.5mm}
+\begin{block}{Paper Goal (Few-Shot Edge TL)}
+Adapt a pretrained Random Forest $\mathcal{T}$ using a tiny labeled target subset $X^u \subseteq X^T$ with only $k_i^T \in \{1, 3\}$ samples per appliance.
+\end{block}
+\end{columns}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 4: Feature Extraction (266-D)
+%----------------------------------------------------------------------
+\begin{frame}{Paper Feature Space: 10 Electrical Features + 16$\times$16 V--I Trajectory}
+\small
+\begin{columns}[T,onlytextwidth]
+\column{.49\textwidth}
+\textbf{1. Cycle Alignment (Section III.A):}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item Locate positive zero-crossing of AC voltage ($v[k] \le 0 < v[k+1]$).
+  \item Average steady-state voltage cycles to reduce noise; extract steady-state current cycle.
+\end{itemize}
+\vspace{1.5mm}
+\textbf{2. Time \& Frequency Features (10-D):}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item Active power $P$ and reactive power $Q$
+  \item Current RMS $I_{\text{rms}}$
+  \item Odd current harmonics: $I_{\text{har1}}, I_{\text{har3}}, I_{\text{har5}}, I_{\text{har7}}, I_{\text{har9}}, I_{\text{har11}}$
+  \item Current total harmonic distortion $\text{THD}_I$
+\end{itemize}
+\column{.47\textwidth}
+\textbf{3. Binary V--I Trajectory (256-D):}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item Normalize $v(t), i(t)$ into $16 \times 16$ grid bins.
+  \item Mark visited cells as $1$ and empty cells as $0$; flatten to $256$-D $\implies M = 266$ total features.
+\end{itemize}
+\vspace{1.5mm}
+\centering
+\includegraphics[width=0.98\linewidth,height=0.35\textheight,keepaspectratio]{figures/fig3_vi_grid_samples.png}
+\end{columns}
+\source{Extracted $16\times 16$ binary V--I trajectories from our Stage 4 raw-waveform implementation (PLAID CFL/Microwave, WHITED Kettle).}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 5: ISER Algorithm (Expansion, Reduction, Minority Preservation)
+%----------------------------------------------------------------------
+\begin{frame}{ISER Algorithm: Structure Expansion, Reduction \& Leaf-Loss Risk}
+\small
+\begin{columns}[T,onlytextwidth]
+\column{.53\textwidth}
+Given pretrained CART tree $T_i$ and target subset $X^u$:
+\begin{enumerate}
+  \setlength{\itemsep}{2pt}
+  \item \textbf{Expansion:} Route $X^u$ down $T_i$; at each leaf $v$ receiving $X_v^u$, grow a CART subtree via \texttt{BuildTree}($X_v^u$).
+  \item \textbf{Reduction (Bottom-Up Pruning):} Compute empirical errors at each internal node $v$:
+  {\footnotesize
+  \begin{align*}
+    \text{leafErr}(v, X_v^u) &= \frac{1}{|X_v^u|}\sum_{i=1}^{|X_v^u|} \mathbf{1}_{\{y_i \neq y(v)\}} \\
+    \text{subtreeErr}(v, X_v^u) &= \frac{1}{|X_v^u|}\sum_{z \in \mathcal{L}(v)}\sum_{i=1}^{|X_z^u|} \mathbf{1}_{\{y_i \neq y(z)\}}
+  \end{align*}}
+  Prune $v$ into a leaf if $\text{leafErr} < \text{subtreeErr}$ \textbf{unless} a minority-class leaf is missing ($c_{\min} \notin y(X_v^u)$).
+  \item \textbf{Leaf-Loss Risk (Eq.\ 8):} $R_{n_t(c_{\min})}(v) = \left[p^T(x \notin v \mid y = c_{\min})\right]^{n_t(c_{\min})}$.
+\end{enumerate}
+\column{.44\textwidth}
+\centering
+\begin{tikzpicture}[
+  scale=0.86, transform shape,
+  src/.style={rectangle,rounded corners=3pt,draw=Navy,fill=Navy!8,font=\scriptsize,inner sep=2.5pt,minimum width=1.15cm,align=center},
+  exp/.style={rectangle,rounded corners=3pt,draw=Teal,fill=Teal!15,font=\scriptsize,inner sep=2.5pt,minimum width=1.05cm,align=center},
+  prot/.style={rectangle,rounded corners=3pt,draw=Gold,fill=Gold!18,font=\scriptsize,inner sep=2.5pt,minimum width=1.15cm,align=center},
+  ->,>=Stealth
+]
+  \node[src] (root) {Root $v_0$\\(split $a, \tau$)};
+  \node[src,below left=0.6cm and 0.15cm of root] (l1) {Leaf $v_l$\\($X_{v_l}^u \neq \emptyset$)};
+  \node[prot,below right=0.6cm and 0.15cm of root] (r1) {Minority Leaf $v_r$\\($X_{v_r}^u = \emptyset$, kept!)};
+  \node[exp,below left=0.55cm and -0.15cm of l1] (e1) {New Leaf\\Class A};
+  \node[exp,below right=0.55cm and -0.15cm of l1] (e2) {New Leaf\\Class B};
+  \draw (root) -- (l1);
+  \draw (root) -- (r1);
+  \draw[Teal,thick] (l1) -- (e1);
+  \draw[Teal,thick] (l1) -- (e2);
+\end{tikzpicture}
+\vspace{1.5mm}
+\begin{block}{Why ISER Matters}
+{\footnotesize Standard SER can prune away rare-class source leaves when $k_i^T \in \{1,3\}$ samples miss them; ISER preserves those leaves against catastrophic forgetting.}
+\end{block}
+\end{columns}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 6: WTRF Selective Update & Weighted Voting
+%----------------------------------------------------------------------
+\begin{frame}{WTRF Framework: Selective Tree Update \& Weighted Voting}
+\small
+\begin{columns}[T,onlytextwidth]
+\column{.54\textwidth}
+\textbf{Three-Step Hybrid Ensemble (Section III.C):}
+\begin{enumerate}
+  \setlength{\itemsep}{2pt}
+  \item Start with source forest $\mathcal{T} = \{T_i\}_{i=1}^{N_t}$ ($N_t = 11$, $h_{\max} = 20$).
+  \item Randomly pick $N_u = p_{\text{new}} N_t$ ($p_{\text{new}} = 0.7$) trees into $\mathcal{T}_{\text{new}}$ and adapt each via ISER; keep $\mathcal{T}_{\text{old}} = \mathcal{T} \setminus \mathcal{T}_{\text{new}}$.
+  \item Combine $\mathcal{T}' = \mathcal{T}_{\text{new}} \cup \mathcal{T}_{\text{old}}$ and predict via Eq.\ (10):
+\end{enumerate}
+{\footnotesize
+\begin{equation*}
+  \hat{T}'(\mathbf{x}) = \arg\max_c \left(
+    \begin{aligned}
+      &\sum_{T_i \in \mathcal{T}_{\text{new}}} w_{\text{new}}\,\hat{p}_c(T_i) \\
+      &\quad + \sum_{T_i \in \mathcal{T}_{\text{old}}} w_{\text{old}}\,\hat{p}_c(T_i)
+    \end{aligned}
+  \right)
+\end{equation*}}
+with $w_{\text{new}} = 0.8$ and $w_{\text{old}} = 0.2$ ($w_{\text{new}} + w_{\text{old}} = 1$).
+\column{.43\textwidth}
+\begin{block}{Paper Default Hyperparameters}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+Param & Value & Role \\
+\midrule
+$N_t$ & $11$ & Total trees in forest \\
+$h_{\max}$ & $20$ & Max tree depth \\
+$p_{\text{new}}$ & $0.7$ & Updated tree ratio \\
+$w_{\text{new}}$ & $0.8$ & Weight on $\mathcal{T}_{\text{new}}$ \\
+$w_{\text{old}}$ & $0.2$ & Weight on $\mathcal{T}_{\text{old}}$ \\
+\bottomrule
+\end{tabular}
+\end{block}
+\vspace{1.5mm}
+\begin{block}{Complexity \& Deployment}
+{\footnotesize One-time update upon deployment; inference runs as a standard weighted RF in milliseconds.}
+\end{block}
+\end{columns}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 7: Datasets & Data Quality Discoveries (Stages 2-3)
+%----------------------------------------------------------------------
+\begin{frame}{Implementation Stages 2--3: Raw Datasets \& Quality Discoveries}
+\small
+\begin{columns}[T,onlytextwidth]
+\column{.48\textwidth}
+\textbf{Local Raw Waveforms Inspected:}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item \textbf{PLAID 2014:} 1,074 CSVs (30 kHz, 55 houses, 11 classes), $120.00\text{V} / 60\text{Hz}$; empty \texttt{brand}/\texttt{model} fields.
+  \item \textbf{WHITED v1.1:} 1,339 FLACs (44.1 kHz, 5.1 s, 9 regions \texttt{r1}--\texttt{r9}, kits \texttt{MK1}/\texttt{MK2}); voltage is \textbf{col 0}, current is \textbf{col 1}.
+  \item \textbf{Data-Quality Findings:}
+  \begin{itemize}
+    \setlength{\itemsep}{1pt}
+    \item \textbf{5 cross-house duplicate waveforms} in PLAID (\texttt{234--238} in \texttt{house11} = \texttt{389--393} in \texttt{house19}) $\to$ removed to prevent leakage ($1,069$ left).
+    \item WHITED \texttt{Hairdryer} vs.\ \texttt{HairDryer} merged ($56 \to 55$ classes; $26$ multi-brand classes).
+    \item Region \texttt{r8} (Canada) verified at $60\text{Hz}$ ($114.5\text{V}$); \texttt{r1}--\texttt{r7}, \texttt{r9} at $50\text{Hz}$ ($196\text{--}233\text{V}$).
+  \end{itemize}
+\end{itemize}
+\column{.49\textwidth}
+\centering
+\includegraphics[width=\linewidth,height=0.66\textheight,keepaspectratio]{figures/fig1_eda_waveforms.png}
+\end{columns}
+\source{Stage 3 EDA: WHITED startup transients vs.\ steady-state tails and normalized V--I trajectories compared against PLAID.}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 8: EDA Distributions & Preprocessing (Stages 3-4)
+%----------------------------------------------------------------------
+\begin{frame}{Stages 3--4: EDA \& Leakage-Free 266-D Feature Pipeline}
+\small
+\begin{columns}[T,onlytextwidth]
+\column{.44\textwidth}
+\textbf{Preprocessing Decisions:}
+\begin{enumerate}
+  \setlength{\itemsep}{2pt}
+  \item \textbf{DC Bias Removal:} Subtract per-recording mean (PLAID voltage mean $-2.28\text{V}$, WHITED $-1.44\text{V}$).
+  \item \textbf{Regional Alignment:} Average trailing steady-state cycles aligned to positive voltage zero-crossing at exact $f_0 \in \{50, 60\}\text{Hz}$.
+  \item \textbf{266-D Extraction:} $(1069, 266)$ PLAID and $(1339, 266)$ WHITED matrices with \textbf{0 NaNs / 0 Infs}.
+  \item \textbf{Leakage-Free Scaling:} Raw physical units for CART/RF; \texttt{StandardScaler} fit only on source training folds for LR/SVM/KNN/KMM.
+\end{enumerate}
+\column{.53\textwidth}
+\centering
+\includegraphics[width=\linewidth,height=0.60\textheight,keepaspectratio]{figures/fig2_eda_distributions.png}
+\end{columns}
+\source{Left: PLAID class imbalance ($26$ to $175$). Center: $\log_{10}(P)$ spread across appliances. Right: electrical feature correlations.}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 9: Step-by-Step WTRF Implementation & Unit Validation (Stage 6)
+%----------------------------------------------------------------------
+\begin{frame}{Stage 6: Modular \texttt{CARTNode}, SER vs.\ ISER \& \texttt{scikit-learn} Fix}
+\small
+\begin{columns}[T,onlytextwidth]
+\column{.49\textwidth}
+\textbf{Critical Engineering Challenge:}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item In \texttt{scikit-learn >= 1.4}, \texttt{tree\_.value} stores normalized proportions rather than counts, and \texttt{Tree.\_\_setstate\_\_} rejects float \texttt{max\_depth}.
+  \item \textbf{Solution:} Implemented explicit \texttt{CARTNode} binary trees and \texttt{convert\_sklearn\_tree} rescaling by \texttt{weighted\_n\_node\_samples}.
+  \item \textbf{Validation:} Max probability difference vs.\ \texttt{sklearn} $= \mathbf{0.00 \times 10^0}$ (exact match).
+\end{itemize}
+\vspace{1.5mm}
+\begin{block}{Single-Tree Ablation (WHITED Fold 0, 1-shot)}
+\footnotesize
+\begin{itemize}
+  \setlength{\itemsep}{1pt}
+  \item Source DT: $127$ nodes, depth $13$, F1 $= 15.8\%$
+  \item Standard SER: $25$ nodes, depth $5$, F1 $= 86.5\%$
+  \item \textbf{ISER (ours):} $49$ nodes, depth $8$, \textbf{F1 $= 94.7\%$}
+\end{itemize}
+\end{block}
+\column{.47\textwidth}
+\textbf{Notebook Architecture (8 Stages):}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item \texttt{Stage 1}: Formal problem \& algorithm analysis
+  \item \texttt{Stage 2}: Raw CSV/FLAC metadata \& signal checks
+  \item \texttt{Stage 3}: Leakage, frequency \& envelope EDA
+  \item \texttt{Stage 4}: Deduplication, alignment \& 266-D matrix
+  \item \texttt{Stage 5}: 9 traditional ML \& transfer baselines
+  \item \texttt{Stage 6}: 4 validated WTRF/ISER components
+  \item \texttt{Stage 7}: Cases 1--3, efficiency \& parameter sweeps
+  \item \texttt{Stage 8}: Limitations \& comparison analysis
+\end{itemize}
+\end{columns}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 10: Case 1 Intradomain Results
+%----------------------------------------------------------------------
+\begin{frame}{Stage 7 (Case 1): Intradomain Appliance Replacement}
+\begin{columns}[T,onlytextwidth]
+\column{.63\textwidth}
+\centering
+\setlength{\tabcolsep}{3.5pt}
+\footnotesize
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$k_i^S$ & $k_i^T$ & \multicolumn{2}{c}{PLAID 2014 (20 trials)} & \multicolumn{2}{c}{WHITED v1.1 (20 trials)} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+ & & $F1_{\text{macro}}$ (\%) & $F1_{\text{new}}$ (\%) & $F1_{\text{macro}}$ (\%) & $F1_{\text{new}}$ (\%) \\
+\midrule
+0 & 0 & $89.4 \pm 12.6$ & $65.0 \pm 39.1$ & $93.2 \pm 5.7$ & $40.9 \pm 47.8$ \\
+0 & 1 & $51.9 \pm 26.6$ & $64.7 \pm 25.3$ & $44.9 \pm 20.6$ & $40.5 \pm 20.3$ \\
+0 & 3 & $53.0 \pm 24.3$ & $64.5 \pm 25.1$ & $44.0 \pm 20.5$ & $39.4 \pm 19.6$ \\
+1 & 1 & $98.5 \pm 3.2$  & $95.1 \pm 11.9$ & $99.7 \pm 1.2$ & $97.2 \pm 12.1$ \\
+1 & 3 & $\mathbf{98.5 \pm 3.2}$ & $\mathbf{95.1 \pm 11.9}$ & $\mathbf{100.0 \pm 0.0}$ & $\mathbf{100.0 \pm 0.0}$ \\
+3 & 1 & $96.8 \pm 7.9$  & $91.8 \pm 23.8$ & $99.8 \pm 0.9$ & $98.0 \pm 8.7$ \\
+3 & 3 & $98.5 \pm 3.2$  & $95.1 \pm 11.9$ & $100.0 \pm 0.2$ & $99.6 \pm 1.7$ \\
+\bottomrule
+\end{tabular}
+\column{.34\textwidth}
+\small
+\begin{block}{Key Takeaway}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item Updating \textbf{only} on the replaced appliance ($k_i^S = 0$) triggers \textbf{catastrophic forgetting} ($F1_{\text{macro}}$ drops to $51.9\%$ / $44.9\%$).
+  \item Including just \textbf{1--3 samples} from unchanged appliances ($k_i^S \ge 1$) restores full recognition ($98.5\%$ / $100.0\%$).
+\end{itemize}
+\end{block}
+\end{columns}
+\source{Results from our raw 266-D implementation (Stage 7, Cell 7.1). One appliance in a source house is replaced by another brand/house instance.}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 11: Master Comparison Table (Cases 2 & 3)
+%----------------------------------------------------------------------
+\begin{frame}{Stage 7 (Cases 2 \& 3): Master Comparison vs.\ Traditional Baselines}
+\centering
+\setlength{\tabcolsep}{4pt}
+\scriptsize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Method & \multicolumn{2}{c}{PLAID Case 2 F1 (\%)} & \multicolumn{2}{c}{WHITED Case 2 F1 (\%)} & \multicolumn{2}{c}{Case 3 P$\to$W F1 (\%)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+ & Ours (266-D) & Paper & Ours (266-D) & Paper & Ours (266-D) & Paper \\
+\midrule
+Logistic Regression (Source) & $64.3 \pm 3.1$ & -- & $21.6 \pm 7.9$ & -- & $34.3 \pm 0.4$ & -- \\
+SVM RBF (Source)             & $64.4 \pm 3.4$ & -- & $23.6 \pm 9.6$ & -- & $36.3 \pm 0.3$ & -- \\
+KNN $k=5$ (Source)           & $63.5 \pm 3.3$ & -- & $24.1 \pm 8.2$ & -- & $39.4 \pm 0.4$ & -- \\
+CART Decision Tree (Source)  & $63.2 \pm 5.8$ & -- & $24.4 \pm 12.5$ & -- & $44.5 \pm 4.4$ & -- \\
+Classic RF (Source)          & $70.9 \pm 4.4$ & $68.4 \pm 6.2$ & $25.4 \pm 10.9$ & $38.4 \pm 15.0$ & $53.0 \pm 4.9$ & $5.7 \pm 1.7$ \\
+KMM (Unsupervised)           & $68.5 \pm 4.4$ & $66.4 \pm 4.0$ & $24.4 \pm 7.4$  & $35.9 \pm 16.7$ & $39.7 \pm 4.7$ & $0.1 \pm 0.0$ \\
+TrAdaBoost (10\% Target)     & $67.3 \pm 5.2$ & $74.5 \pm 4.5$ & $75.7 \pm 16.0$ & $81.9 \pm 11.9$ & $81.1 \pm 5.1$ & $77.2 \pm 5.0$ \\
+Retrained RF (10\% Target)   & $61.4 \pm 5.7$ & $68.6 \pm 5.5$ & $89.5 \pm 5.5$  & $99.5 \pm 0.8$  & $80.4 \pm 3.8$ & $88.0 \pm 5.9$ \\
+Retrained RF (3-shot Target) & $89.3 \pm 5.2$ & -- & $98.2 \pm 3.0$ & -- & $98.5 \pm 1.4$ & -- \\
+Original SER (1-shot)        & $85.7 \pm 4.3$ & -- & $96.4 \pm 3.7$ & -- & $95.8 \pm 2.7$ & -- \\
+\midrule
+\textbf{Proposed WTRF (1-shot)} & $\mathbf{86.7 \pm 4.0}$ & $86.1 \pm 0.3$ & $\mathbf{90.7 \pm 8.6}$ & $98.2 \pm 4.9$ & $\mathbf{95.3 \pm 2.4}$ & $97.0 \pm 2.6$ \\
+\textbf{Proposed WTRF (3-shot)} & $\mathbf{93.1 \pm 4.4}$ & $92.3 \pm 3.7$ & $\mathbf{98.2 \pm 4.1}$ & $99.6 \pm 0.7$ & $\mathbf{98.8 \pm 1.5}$ & $97.6 \pm 1.7$ \\
+\bottomrule
+\end{tabular}
+\source{Ours: raw PLAID 2014 (1,069) \& WHITED v1.1 (1,339; 26 multi-brand C2 classes, 11 C3 classes), 266-D features. Paper: PLAID (1,793) \& WHITED v1.0 (1,100).}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 12: Visual Benchmark & Case 3 Confusion Matrices
+%----------------------------------------------------------------------
+\begin{frame}{Case 3 (PLAID $\to$ WHITED, 11 Classes): Source RF vs.\ WTRF (1-Shot)}
+\begin{columns}[T,onlytextwidth]
+\column{.63\textwidth}
+\centering
+\includegraphics[width=\linewidth,height=0.68\textheight,keepaspectratio]{figures/fig4_case3_confusion.png}
+\column{.34\textwidth}
+\begin{block}{Fold Diagnostic (315 eval samples)}
+\footnotesize
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item \textbf{Classic RF (Source):} $54.7\%$ F1 -- fails across $120\text{V}/60\text{Hz} \to 230\text{V}/50\text{Hz}$ shifts.
+  \item \textbf{WTRF (1-shot):} $\mathbf{98.5\%}$ macro F1 ($98.7\%$ accuracy).
+  \item 7 of 11 classes reach $1.000$ F1; lowest class F1 is \texttt{Fridge} ($0.941$).
+\end{itemize}
+\end{block}
+\vspace{1.5mm}
+\centering
+\includegraphics[width=\linewidth,height=0.28\textheight,keepaspectratio]{figures/fig6_master_comparison.png}
+\end{columns}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 13: Efficiency, Model Size & Parameter Sensitivity
+%----------------------------------------------------------------------
+\begin{frame}{Computational Efficiency, Model Size \& Parameter Sensitivity}
+\begin{columns}[T,onlytextwidth]
+\column{.47\textwidth}
+\small
+\textbf{WTRF (1-shot) Footprint (Our Run):}
+\vspace{1mm}
+\begin{center}
+\setlength{\tabcolsep}{3pt}
+\scriptsize
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Experiment & Update (s) & Test (ms) & Size (KB) & Nodes \\
+\midrule
+PLAID C2  & $0.32 \pm 0.03$ & $8.55 \pm 0.65$ & $245.2$ & $155.2$ \\
+WHITED C2 & $0.14 \pm 0.02$ & $3.80 \pm 0.63$ & $291.1$ & $101.3$ \\
+Case 3    & $0.22 \pm 0.01$ & $6.50 \pm 0.22$ & $241.9$ & $153.1$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\vspace{1mm}
+\begin{itemize}
+  \setlength{\itemsep}{2pt}
+  \item \textbf{All models $< 300\text{ KB}$} (matching paper goal).
+  \item \textbf{Parameter Trends:} Performance stabilizes by $N_t = 11$ and $h_{\max} = 20$ while keeping update time low.
+  \item \textbf{Training Ratio (Fig.\ 7):} WTRF (1-shot) maintains $>80\%$ F1 even when source training data drops to $10\%$.
+\end{itemize}
+\column{.50\textwidth}
+\centering
+\includegraphics[width=\linewidth,height=0.72\textheight,keepaspectratio]{figures/fig5_param_studies.png}
+\end{columns}
+\end{frame}
+
+%----------------------------------------------------------------------
+% Slide 14: Conclusions, Differences & Future Work
+%----------------------------------------------------------------------
+\begin{frame}{Conclusions, Fidelity Notes \& Future Improvements}
+\small
+\begin{columns}[T,onlytextwidth]
+\column{.48\textwidth}
+\textbf{\color{Navy}Conclusions:}
+\begin{itemize}
+  \setlength{\itemsep}{1.5pt}
+  \item Reproduced the full paper pipeline from raw waveforms in a single leakage-free notebook (\texttt{266-D} features).
+  \item With 1--3 labeled target samples per appliance, WTRF raises macro F1 from $70.9\% \to 93.1\%$ (PLAID), $25.4\% \to 98.2\%$ (WHITED), and $53.0\% \to 98.8\%$ (Case 3).
+  \item Outperforms all source-only baselines, KMM, and TrAdaBoost with $< 300\text{ KB}$ memory.
+\end{itemize}
+\vspace{1.5mm}
+\textbf{\color{Navy}Fidelity Notes vs.\ Paper:}
+\begin{itemize}
+  \setlength{\itemsep}{1.5pt}
+  \item Local PLAID 2014 ($1,069$ deduplicated) \& WHITED v1.1 ($1,339$) vs.\ paper's $1,793$ / $1,100$; raw COOLL not local.
+  \item Traditional ML/TL baselines in Stage 5 rather than CNN/deep UDA models.
+\end{itemize}
+\column{.48\textwidth}
+\begin{block}{Limitations \& Future Directions}
+\footnotesize
+\begin{enumerate}
+  \setlength{\itemsep}{1.5pt}
+  \item \textbf{Closed Label Space ($\mathcal{Y}^S = \mathcal{Y}^T$):} Extend ISER to handle new unseen target classes dynamically.
+  \item \textbf{1-Shot Minority Over-Preservation:} On WHITED C2 (26 classes), fixed rare-class freezing scored $90.7\%$ vs.\ SER $96.4\%$; use probabilistic Eq.\ (8) leaf-loss risk thresholding ($\tau$).
+  \item \textbf{Voltage-Invariant Features:} Add dimensionless ratios ($P/S$, $I_{\text{har},k}/I_{\text{har},1}$) to reduce cross-grid ($120\text{V} \to 230\text{V}$) sensitivity.
+  \item \textbf{Semi-Supervised Adaptation:} Leverage unlabeled target events alongside 1-shot labels.
+\end{enumerate}
+\end{block}
+\end{columns}
+\source{Implementation: \texttt{WTRF\_Research\_Implementation.ipynb} \;\textbar\; Reference Paper: Yan et al., IEEE TIM 2025.}
+\end{frame}
+
+\end{document}
